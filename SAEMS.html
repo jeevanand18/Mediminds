@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>SAEMS — Smart Ambulance Emergency Management System</title>
+
+  <!-- Leaflet (Map) + Routing Machine (for turn-by-turn & ETA) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js"></script>
+
+  <style>
+    :root{
+      --bg1:#0ea5e9;   /* cyan-500 */
+      --bg2:#22d3ee;   /* cyan-400 */
+      --ink:#0f172a;   /* slate-900 */
+      --muted:#475569; /* slate-600 */
+      --card:#ffffff;
+      --accent:#2563eb;
+      --accent-2:#1d4ed8;
+      --ok:#16a34a;
+      --warn:#f59e0b;
+      --bad:#ef4444;
+    }
+
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji","Segoe UI Emoji";
+      color:var(--ink);
+      background:linear-gradient(135deg,var(--bg1),var(--bg2));
+      min-height:100vh;
+      display:flex; flex-direction:column;
+    }
+
+    header{
+      padding:18px 24px;
+      color:#fff;
+      display:flex; align-items:center; gap:12px;
+    }
+    header h1{margin:0; font-size:22px; font-weight:700}
+    header .tag{background:rgba(255,255,255,0.15); padding:4px 10px; border-radius:999px; font-size:12px;}
+
+    .wrap{
+      display:grid;
+      grid-template-columns: 380px 1fr;
+      gap:18px;
+      padding:18px;
+      flex:1;
+    }
+    .card{
+      background:var(--card);
+      border-radius:18px;
+      box-shadow:0 12px 30px rgba(0,0,0,0.12);
+      padding:16px;
+    }
+    .stack{display:flex; flex-direction:column; gap:12px}
+    label{font-size:13px; color:var(--muted)}
+    select,input,button,textarea{
+      width:100%;
+      padding:12px 12px;
+      border-radius:12px;
+      border:1px solid #e5e7eb;
+      background:#fff;
+      font-size:14px;
+      outline:none;
+    }
+    button{
+      background:linear-gradient(135deg,var(--accent),var(--accent-2));
+      color:#fff; border:none; cursor:pointer; font-weight:600;
+      transition:transform .12s ease, box-shadow .12s ease, opacity .2s ease;
+      box-shadow:0 8px 18px rgba(37,99,235,.25);
+    }
+    button:hover{transform:translateY(-1px)}
+    button:disabled{opacity:.6; cursor:not-allowed}
+
+    .row{display:flex; gap:10px}
+    .row > *{flex:1}
+
+    .pill{font-size:12px; padding:4px 10px; border-radius:999px; background:#f1f5f9; color:#0f172a; display:inline-flex; gap:6px; align-items:center}
+
+    #map{height:420px; border-radius:16px; overflow:hidden}
+
+    .hospital{
+      display:flex; justify-content:space-between; align-items:flex-start; gap:12px;
+      padding:12px; border:1px solid #eef2f7; border-radius:14px; margin-bottom:10px;
+    }
+    .h-name{font-weight:700}
+    .h-meta{font-size:12px; color:var(--muted); display:flex; gap:10px; flex-wrap:wrap}
+    .dot{width:8px; height:8px; border-radius:999px; display:inline-block}
+    .dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.bad{background:var(--bad)}
+
+    .list{max-height:220px; overflow:auto; padding-right:6px}
+
+    .toast{
+      position:fixed; right:16px; bottom:16px; background:#0f172a; color:#fff;
+      padding:12px 14px; border-radius:12px; box-shadow:0 12px 20px rgba(0,0,0,.25);
+      display:none; z-index:9999; font-size:14px;
+    }
+
+    .dash{
+      display:grid; grid-template-columns: 1fr 1fr; gap:12px;
+    }
+    .evt{
+      border:1px dashed #e5e7eb; border-radius:12px; padding:10px;
+      display:flex; flex-direction:column; gap:6px; background:#fafbff;
+    }
+    .evt h4{margin:0; font-size:14px}
+    .evt small{color:var(--muted)}
+
+    @media (max-width: 980px){
+      .wrap{grid-template-columns: 1fr}
+      #map{height:340px}
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🏥 SAEMS</h1>
+    <span class="tag">Smart Ambulance Emergency Management System</span>
+  </header>
+
+  <div class="wrap">
+    <!-- LEFT PANE: Controls, Emergency, List, Dashboard -->
+    <section class="card stack">
+      <div class="stack">
+        <div class="row">
+          <button id="btnLocate">📍 Use My GPS Location</button>
+          <button id="btnDemo">🧪 Use Demo Location</button>
+        </div>
+        <div class="row">
+          <div>
+            <label>Your Latitude</label>
+            <input id="lat" placeholder="e.g. 13.0827" />
+          </div>
+          <div>
+            <label>Your Longitude</label>
+            <input id="lon" placeholder="e.g. 80.2707" />
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <label>Patient Name (optional)</label>
+            <input id="patientName" placeholder="John / Jane Doe" />
+          </div>
+          <div>
+            <label>Age</label>
+            <input id="patientAge" type="number" min="0" placeholder="e.g. 45" />
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <label>Emergency Type</label>
+            <select id="emgType">
+              <option>Cardiac Arrest</option>
+              <option>Stroke</option>
+              <option>Accident / Trauma</option>
+              <option>Pregnancy / Labor</option>
+              <option>Respiratory Distress</option>
+              <option>Burns</option>
+              <option>General Emergency</option>
+            </select>
+          </div>
+          <div>
+            <label>Severity</label>
+            <select id="severity">
+              <option>Critical</option>
+              <option>High</option>
+              <option>Moderate</option>
+              <option>Low</option>
+            </select>
+          </div>
+        </div>
+        <button id="btnFind">🔎 Find Nearest Available Hospital + Assign Doctor</button>
+        <div id="youAreHere" class="pill">📌 Your location: <span id="coordText">not set</span></div>
+      </div>
+
+      <hr/>
+
+      <div class="stack">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <h3 style="margin:0;font-size:16px">Nearby Hospitals (availability)</h3>
+          <span class="pill"><span class="dot ok"></span> Beds & staff available</span>
+        </div>
+        <div id="hList" class="list"></div>
+      </div>
+
+      <hr/>
+
+      <div class="stack">
+        <h3 style="margin:0;font-size:16px">Hospital Dashboard (simulated alerts)</h3>
+        <div class="dash">
+          <div>
+            <div class="pill" style="margin-bottom:8px">📨 Incoming Alerts</div>
+            <div id="alerts"></div>
+          </div>
+          <div>
+            <div class="pill" style="margin-bottom:8px">👨‍⚕️ Assigned Doctors</div>
+            <div id="assignments"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT PANE: Map -->
+    <section class="card">
+      <div id="map"></div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    /***************
+     * Demo Data
+     ***************/
+    const hospitals = [
+      {
+        id: 1, name: "Global Hospital, Perumbakkam",
+        lat: 12.9060064, lon: 80.2072713,
+        hasICU: true, bedsAvailable: 6, ambulanceBay: true,
+        departments: ["Cardiology","Neurology","Trauma","OBGYN","Pulmonology","Burns"],
+        doctorsOnDuty: [
+          { name:"Dr. Meera Krishnan", specialty:"Cardiology" },
+          { name:"Dr. Ajay Nair", specialty:"Neurology" },
+          { name:"Dr. Priya Anand", specialty:"OBGYN" },
+          { name:"Dr. K. Varun", specialty:"Trauma" },
+          { name:"Dr. Latha", specialty:"Pulmonology" }
+        ]
+      },
+      {
+        id: 2, name: "Jayam Hospital, Velachery",
+        lat: 12.9498749, lon: 80.2381651,
+        hasICU: true, bedsAvailable: 2, ambulanceBay: false,
+        departments: ["Cardiology","Trauma","Pulmonology"],
+        doctorsOnDuty: [
+          { name:"Dr. S. Narayanan", specialty:"Cardiology" },
+          { name:"Dr. Keerthana", specialty:"Pulmonology" },
+          { name:"Dr. Raj", specialty:"Trauma" }
+        ]
+      },
+      {
+        id: 3, name: "Radial Ortho Speciality Hospital",
+        lat: 12.9131978, lon: 80.1915965,
+        hasICU: false, bedsAvailable: 4, ambulanceBay: true,
+        departments: ["Trauma","Orthopedics"],
+        doctorsOnDuty: [
+          { name:"Dr. Shankar", specialty:"Trauma" },
+          { name:"Dr. Vivek", specialty:"Orthopedics" }
+        ]
+      },
+      {
+        id: 4, name: "C-Dot Hospital",
+        lat: 12.9072738, lon: 80.2027359,
+        hasICU: true, bedsAvailable: 0, ambulanceBay: true,
+        departments: ["General","Pulmonology"],
+        doctorsOnDuty: [
+          { name:"Dr. Kavya", specialty:"General" },
+          { name:"Dr. Mano", specialty:"Pulmonology" }
+        ]
+      },
+      {
+        id: 5, name: "Karthick Children's Hospital",
+        lat: 12.9123221, lon: 80.1924660,
+        hasICU: true, bedsAvailable: 3, ambulanceBay: true,
+        departments: ["Pediatrics","Trauma","OBGYN"],
+        doctorsOnDuty: [
+          { name:"Dr. Rithika", specialty:"Pediatrics" },
+          { name:"Dr. Sahana", specialty:"OBGYN" },
+          { name:"Dr. Arjun", specialty:"Trauma" }
+        ]
+      },
+      {
+        id: 6, name: "S.V. Hospital",
+        lat: 12.9069075, lon: 80.2026845,
+        hasICU: true, bedsAvailable: 5, ambulanceBay: true,
+        departments: ["General","Cardiology","Neurology","OBGYN","Pulmonology","Trauma"],
+        doctorsOnDuty: [
+          { name:"Dr. Dev", specialty:"Cardiology" },
+          { name:"Dr. Nila", specialty:"Neurology" },
+          { name:"Dr. Sneha", specialty:"OBGYN" },
+          { name:"Dr. Vinod", specialty:"Trauma" }
+        ]
+      }
+    ];
+
+    // Emergency -> required specialty + needsICU flags
+    const EMERGENCY_RULES = {
+      "Cardiac Arrest":         { specialty: "Cardiology",     needsICU: true  },
+      "Stroke":                 { specialty: "Neurology",      needsICU: true  },
+      "Accident / Trauma":      { specialty: "Trauma",         needsICU: false },
+      "Pregnancy / Labor":      { specialty: "OBGYN",          needsICU: false },
+      "Respiratory Distress":   { specialty: "Pulmonology",    needsICU: true  },
+      "Burns":                  { specialty: "Burns",          needsICU: true  },
+      "General Emergency":      { specialty: "General",        needsICU: false }
+    };
+
+    /***************
+     * Utilities
+     ***************/
+    const $ = sel => document.querySelector(sel);
+    function toast(msg){
+      const el = $("#toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      setTimeout(()=> el.style.display="none", 2500);
+    }
+    function haversine(lat1, lon1, lat2, lon2){
+      const R = 6371; // km
+      const dLat = (lat2-lat1)*Math.PI/180;
+      const dLon = (lon2-lon1)*Math.PI/180;
+      const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+      return R * (2*Math.atan2(Math.sqrt(a), Math.sqrt(1-a)));
+    }
+    function fmtKm(x){ return `${x.toFixed(2)} km`; }
+    function fmtMins(x){ return `${Math.round(x)} min`; }
+
+    /***************
+     * Map setup
+     ***************/
+    let map, userMarker, routeControl;
+    function initMap(){
+      map = L.map('map').setView([13.067439, 80.237617], 12); // Chennai-ish
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19, attribution: '&copy; OpenStreetMap'
+      }).addTo(map);
+
+      // Add hospital markers
+      hospitals.forEach(h=>{
+        const m = L.marker([h.lat, h.lon]).addTo(map);
+        m.bindPopup(`<b>${h.name}</b><br/>Beds: ${h.bedsAvailable} | ICU: ${h.hasICU ? "Yes":"No"}`);
+      });
+    }
+
+    function setUserLocation(lat, lon){
+      $("#lat").value = lat.toFixed(6);
+      $("#lon").value = lon.toFixed(6);
+      $("#coordText").textContent = `Lat ${lat.toFixed(4)}, Lon ${lon.toFixed(4)}`;
+      if(!map) return;
+      if(!userMarker){
+        userMarker = L.marker([lat, lon], {title:"Ambulance"}).addTo(map);
+        userMarker.bindPopup("🚑 Ambulance Location");
+      } else {
+        userMarker.setLatLng([lat, lon]);
+      }
+      map.setView([lat, lon], 13);
+    }
+
+    async function routeTo(latFrom, lonFrom, latTo, lonTo){
+      if(routeControl){
+        map.removeControl(routeControl);
+      }
+      // Leaflet Routing Machine uses OSRM demo server by default
+      routeControl = L.Routing.control({
+        waypoints: [ L.latLng(latFrom, lonFrom), L.latLng(latTo, lonTo) ],
+        lineOptions: { addWaypoints:false },
+        fitSelectedRoutes: true,
+        show: false
+      }).addTo(map);
+
+      // Get ETA when route is ready (fallback if fails)
+      return new Promise(resolve=>{
+        routeControl.on('routesfound', function(e){
+          try{
+            const summary = e.routes[0].summary;
+            const mins = summary.totalTime / 60; // seconds -> minutes
+            resolve({ etaMins: mins, distanceKm: summary.totalDistance/1000 });
+          }catch(err){ resolve(null); }
+        });
+        setTimeout(()=> resolve(null), 5000); // timeout fallback
+      });
+    }
+
+    /***************
+     * Core Logic (3 features)
+     ***************/
+    function determineHospitals(userLat, userLon, emergencyType){
+      const rule = EMERGENCY_RULES[emergencyType] || { specialty:"General", needsICU:false };
+      const needed = rule.specialty;
+
+      const ranked = hospitals
+        .map(h => ({
+          ...h,
+          distance: haversine(userLat, userLon, h.lat, h.lon),
+          specialtyMatch: h.departments.includes(needed),
+          doctor: h.doctorsOnDuty.find(d => d.specialty === needed) || null
+        }))
+        .filter(h => h.bedsAvailable > 0 && (h.specialtyMatch || needed==="General") && (!rule.needsICU || h.hasICU))
+        .sort((a,b) => a.distance - b.distance);
+
+      return { rule, ranked };
+    }
+
+    function renderHospitals(list, userLat, userLon, rule){
+      list.innerHTML = "";
+      if(!list) return;
+
+      if(list._data && list._data.length===0){
+        list.innerHTML = `<div class="pill"><span class="dot bad"></span> No hospitals available for ${rule.specialty} right now.</div>`;
+        return;
+      }
+
+      list._data.forEach(h => {
+        const item = document.createElement("div");
+        item.className = "hospital";
+        item.innerHTML = `
+          <div>
+            <div class="h-name">${h.name}</div>
+            <div class="h-meta">
+              <span class="pill"><span class="dot ok"></span> Beds: ${h.bedsAvailable}</span>
+              <span class="pill">${h.hasICU ? "ICU Available" : "No ICU"}</span>
+              <span class="pill">Dept: ${rule.specialty}</span>
+              <span class="pill">Dist: ${fmtKm(h.distance)}</span>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
+            <button data-act="route" data-id="${h.id}">🧭 Route</button>
+            <button data-act="alert" data-id="${h.id}" style="background:linear-gradient(135deg,#16a34a,#15803d)">📣 Alert + Assign</button>
+          </div>
+        `;
+        list.appendChild(item);
+      });
+
+      list.addEventListener("click", async (e)=>{
+        const btn = e.target.closest("button");
+        if(!btn) return;
+        const id = Number(btn.dataset.id);
+        const h = list._data.find(x => x.id===id);
+        if(!h) return;
+
+        const lat = parseFloat($("#lat").value), lon = parseFloat($("#lon").value);
+        if(isNaN(lat) || isNaN(lon)){ toast("Set ambulance location first."); return; }
+
+        if(btn.dataset.act==="route"){
+          toast(`Routing to ${h.name}…`);
+          const res = await routeTo(lat, lon, h.lat, h.lon);
+          if(res){ toast(`ETA ~ ${fmtMins(res.etaMins)} (${res.distanceKm.toFixed(1)} km)`); }
+        }
+        if(btn.dataset.act==="alert"){
+          // Doctor allocation + alert (simulated)
+          const rule = EMERGENCY_RULES[$("#emgType").value];
+          let assigned = h.doctorsOnDuty.find(d => d.specialty===rule.specialty);
+          if(!assigned){
+            // fallback: anyone on duty
+            assigned = h.doctorsOnDuty[0] || { name:"On-duty Doctor", specialty:"General" };
+          }
+          // Show on dashboard
+          pushAlert({
+            hospital: h.name,
+            type: $("#emgType").value,
+            severity: $("#severity").value,
+            patient: $("#patientName").value || "Unknown",
+            age: $("#patientAge").value || "NA",
+            eta: "Calculating…",
+            doctor: assigned
+          });
+
+          // Try to compute ETA via routing
+          const res = await routeTo(lat, lon, h.lat, h.lon);
+          const etaText = res ? fmtMins(res.etaMins) : fmtMins(h.distance / 0.6); // fallback: 36km/h ≈ 0.6 km/min
+          updateLatestETA(etaText);
+
+          toast(`Alert sent to ${h.name}. Doctor ${assigned.name} (${assigned.specialty}) assigned.`);
+        }
+      }, { once:false });
+    }
+
+    function pushAlert({hospital, type, severity, patient, age, eta, doctor}){
+      const alerts = $("#alerts");
+      const a = document.createElement("div");
+      a.className = "evt";
+      a.innerHTML = `
+        <h4>🚑 Incoming ${type}</h4>
+        <small>Severity: <b>${severity}</b></small>
+        <small>Patient: ${patient}, Age: ${age}</small>
+        <small>Hospital: <b>${hospital}</b></small>
+        <small>ETA: <span class="eta">${eta}</span></small>
+      `;
+      alerts.prepend(a);
+
+      const assigns = $("#assignments");
+      const b = document.createElement("div");
+      b.className = "evt";
+      b.innerHTML = `
+        <h4>👨‍⚕️ Doctor Assigned</h4>
+        <small><b>${doctor.name}</b> — ${doctor.specialty}</small>
+        <small>Alerted for: <b>${type}</b></small>
+        <small>Status: <span style="color:var(--ok);font-weight:700">On Call</span></small>
+      `;
+      assigns.prepend(b);
+    }
+
+    function updateLatestETA(text){
+      const firstEta = document.querySelector("#alerts .evt .eta");
+      if(firstEta) firstEta.textContent = text;
+    }
+
+    /***************
+     * UI Wiring
+     ***************/
+    function listHospitalsForCurrent(){
+      const lat = parseFloat($("#lat").value), lon = parseFloat($("#lon").value);
+      if(isNaN(lat) || isNaN(lon)){ toast("Set ambulance location first."); return; }
+      const type = $("#emgType").value;
+      const out = determineHospitals(lat, lon, type);
+      const list = $("#hList");
+      list._data = out.ranked;
+      renderHospitals(list, lat, lon, out.rule);
+    }
+
+    $("#btnLocate").addEventListener("click", ()=>{
+      if(navigator.geolocation){
+        navigator.geolocation.getCurrentPosition(
+          (pos)=> {
+            setUserLocation(pos.coords.latitude, pos.coords.longitude);
+            toast("GPS location set.");
+          },
+          ()=> toast("Location permission denied / unavailable.")
+        );
+      } else {
+        toast("Geolocation not supported.");
+      }
+    });
+
+    // Demo location near Chennai Central if GPS not available
+    $("#btnDemo").addEventListener("click", ()=>{
+      setUserLocation(12.9128, 80.1986);
+      toast("Demo location set.");
+    });
+
+    $("#btnFind").addEventListener("click", ()=>{
+      listHospitalsForCurrent();
+      const list = $("#hList");
+      if(list._data && list._data[0]){
+        // Auto-plot route to the best option (top of the list)
+        const best = list._data[0];
+        const lat = parseFloat($("#lat").value), lon = parseFloat($("#lon").value);
+        routeTo(lat, lon, best.lat, best.lon).then(res=>{
+          toast(`Best match: ${best.name}${res ? " • ETA ~ "+fmtMins(res.etaMins) : ""}`);
+        });
+      }
+    });
+
+    // Initialize
+    initMap();
+    // Light hint
+    setTimeout(()=> toast("Tip: Click ‘Use My GPS Location’ then ‘Find Nearest…’"), 800);
+
+  </script>
+</body>
+</html>
